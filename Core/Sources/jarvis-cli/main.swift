@@ -23,6 +23,9 @@ struct Record: AsyncParsableCommand {
     @Option(name: .long, help: "Input device name (substring match). Default: system default.") var device: String?
     @Flag(name: .long, help: "Insert the result at the cursor after recording (3 s countdown first).") var insert =
         false
+    @Option(name: .long, help: "Pause after this many seconds (0 = no pause).") var pauseAfter: Int = 0
+    @Option(name: .long, help: "Length of the pause in seconds; it does not count towards --seconds.")
+    var pauseFor: Int = 3
 
     func run() async throws {
         let transcriber = try engine.makeTranscriber()
@@ -50,7 +53,17 @@ struct Record: AsyncParsableCommand {
                 }
             }
         }
-        try await Task.sleep(for: .seconds(seconds))
+        if pauseAfter > 0, pauseAfter < seconds {
+            try await Task.sleep(for: .seconds(pauseAfter))
+            await session.pause()
+            FileHandle.standardError.write("  paused, microphone off (\(pauseFor) s)...\n".data(using: .utf8)!)
+            try await Task.sleep(for: .seconds(pauseFor))
+            try await session.resume()
+            FileHandle.standardError.write("  resumed, speak again...\n".data(using: .utf8)!)
+            try await Task.sleep(for: .seconds(seconds - pauseAfter))
+        } else {
+            try await Task.sleep(for: .seconds(seconds))
+        }
         let t0 = Date()
         let text = await session.stop()
         await printer.value

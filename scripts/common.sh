@@ -2,7 +2,8 @@
 
 # Generate Jarvis.xcodeproj and pin its packages to Core/Package.resolved, the one committed
 # resolution. xcodebuild then runs with XCODE_PIN_FLAGS, so a build can never pick other
-# versions than the ones reviewed in git.
+# versions than the ones reviewed in git. (No -skipPackageUpdates: it also blocks fetching a
+# version that Package.resolved newly pins, and the build then fails after every update.)
 prepare_project() {
   command -v xcodegen >/dev/null || { echo "xcodegen missing: brew install xcodegen"; exit 1; }
   xcodegen generate --quiet
@@ -10,7 +11,7 @@ prepare_project() {
   mkdir -p "$resolved"
   cp Core/Package.resolved "$resolved/Package.resolved"
 }
-XCODE_PIN_FLAGS=(-onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates)
+XCODE_PIN_FLAGS=(-onlyUsePackageVersionsFromResolvedFile)
 
 # Signing identity, in order: $JARVIS_SIGN_IDENTITY, a "Developer ID Application" certificate,
 # the local "Jarvis Dev" certificate (scripts/make-dev-cert.sh), ad-hoc ("-"). Identities are

@@ -33,6 +33,9 @@ matters when the reader is an AI model.
   German, Spanish, French, Italian, Polish, Portuguese, Russian, Ukrainian.
 - **Fast.** Speech is transcribed while you are still talking; the text is in place about a second
   after you stop.
+- **Pause and take it back.** Pause a recording (the microphone turns off) and continue the same
+  text later. A dictation you cancelled by mistake, or the last one you made, can be copied again
+  from the menu.
 - **Private.** Recognition runs on your Mac's Neural Engine (Whisper large-v3-turbo). No audio or
   text ever leaves the computer.
 - **Free.** No subscription, no word limit, no account, open source.
@@ -76,11 +79,22 @@ scripts/package.sh --install      # builds the app and installs it to /Applicati
 |---|---|
 | Start recording | **⌘ ;** — or hold **⌃ ⌥ Space** while you speak |
 | Stop and insert | **⌘ '** — or release **⌃ ⌥ Space** |
+| Pause / resume | **⌘ /** — while paused, **⌘ ;** resumes too |
 | Cancel | **⌘ .** |
 
 1. Click where the text should go (a terminal, a chat box, a document).
 2. Start recording and speak.
 3. Stop. A sound confirms the text was inserted.
+
+**Pause.** While you record, **⌘ /** turns the microphone off (the menu-bar icon shows a yellow
+pause sign). Nothing is heard while paused. Press **⌘ /** or **⌘ ;** to continue; Stop inserts
+everything you said before and after the pause as one text. The pause shortcut is active only
+during a recording, so **⌘ /** keeps its normal meaning in your apps the rest of the time.
+
+**Cancelled by mistake?** Cancel inserts nothing, but the text is not lost: open the menu and
+choose **Copy cancelled dictation**. The same place offers **Copy last dictation** after a normal
+one, for when the text went into the wrong window. The text is kept in memory only, until the
+next dictation or until you quit Jarvis; **Forget last dictation** removes it at once.
 
 Shortcuts, microphone, languages, a vocabulary list (names and terms the model should spell
 correctly) and launch at login are in Settings, from the menu-bar icon.

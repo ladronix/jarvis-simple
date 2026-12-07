@@ -1,6 +1,6 @@
 # Jarvis Simple — privacy
 
-What the application processes and where. Version 0.1.1.
+What the application processes and where. Version 0.2.0.
 
 ## 1. Purpose
 
@@ -15,6 +15,7 @@ tool; it does not provide the text to anyone else.
 | Recording | Microphone audio (16 kHz mono) | RAM of the user's Mac | Discarded at the end of each recording (seconds) |
 | Speech recognition | Audio chunks, recognized text | Apple Neural Engine on the Mac (WhisperKit, Silero VAD) | Not stored |
 | Delivery | Recognized text | Focused application via Accessibility, or a ⌘V paste (pasteboard marked transient, previous contents restored after ≤ 1 s). In copy-only mode, or when insertion is not possible, the text is left on the pasteboard for the user to paste | Under the user's control in the target app |
+| Last dictation | Text of the most recent dictation, including a cancelled one | RAM of the user's Mac, so it can be copied again from the menu | Replaced by the next dictation; removed by "Forget last dictation" or when the app quits. Never written to disk |
 | Diagnostics | Timings, chunk counts, audio level peak, device names, app bundle ids | Apple unified log on the Mac | System default (in-memory / hours); no transcript text is ever logged |
 
 No processing happens outside the user's Mac.
@@ -53,7 +54,7 @@ Audio and text are never written to disk by the application.
 
 | Permission | Use | Not used for |
 |---|---|---|
-| Microphone | Capturing speech while the user records | Background listening (capture runs only between start and stop) |
+| Microphone | Capturing speech while the user records | Background listening (capture runs only between start and stop, and is switched off while a recording is paused) |
 | Accessibility | Placing text at the cursor, reading the focused text field once to verify the insertion, sending ⌘V to the focused app | Reading other screen content, monitoring keystrokes |
 
 Input Monitoring, Screen Recording, Contacts, Calendar, Location, Camera and Full Disk Access are

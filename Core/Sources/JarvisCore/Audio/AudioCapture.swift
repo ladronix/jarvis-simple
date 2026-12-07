@@ -14,6 +14,13 @@ public enum CaptureEvent: Sendable {
     case ended
 }
 
+/// Where a `DictationSession` gets its audio. `start` may be called again after `stop` (pause
+/// and resume); each call returns a new stream.
+public protocol AudioSource: Sendable {
+    func start(device: AudioInputDevice?) throws -> AsyncStream<CaptureEvent>
+    func stop()
+}
+
 /// Microphone capture with `AVCaptureSession`.
 ///
 /// Why not `AVAudioEngine`: selecting a specific input device on its input node (via the
@@ -21,7 +28,7 @@ public enum CaptureEvent: Sendable {
 /// stale formats after a device change, `-10868` on start, or silent taps. `AVCaptureSession`
 /// picks a device by unique id, negotiates the format, and on macOS can deliver 16 kHz mono
 /// Float32 directly, so no converter is needed.
-public final class AudioCapture: NSObject, @unchecked Sendable {
+public final class AudioCapture: NSObject, AudioSource, @unchecked Sendable {
     public static let targetSampleRate: Double = 16_000
 
     private let session = AVCaptureSession()
@@ -105,7 +112,9 @@ public final class AudioCapture: NSObject, @unchecked Sendable {
         let deviceName = captureDevice.localizedName
         queue.asyncAfter(deadline: .now() + 3.0) { [weak self] in
             guard let self, diag.callbacks == 0 else { return }
-            guard let continuation = self.runningState()?.continuation else { return }
+            // Still the same run: after a pause and resume this timer belongs to the old one.
+            guard let state = self.runningState(), state.diagnostics === diag else { return }
+            let continuation = state.continuation
             Log.audio.error("no audio from \(deviceName, privacy: .public) after 3 s")
             continuation.yield(.noInput(deviceName: deviceName))
         }
