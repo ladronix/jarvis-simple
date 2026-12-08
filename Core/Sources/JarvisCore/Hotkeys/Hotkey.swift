@@ -18,10 +18,13 @@ public struct Hotkey: Codable, Sendable, Hashable {
     public static let option = UInt32(optionKey)
     public static let control = UInt32(controlKey)
 
-    /// Defaults: Cmd+; start, Cmd+' stop, Cmd+. cancel (US key positions).
+    /// Defaults: Cmd+; start, Cmd+' stop, Cmd+. cancel, Cmd+/ pause (US key positions).
     public static let defaultStart = Hotkey(keyCode: UInt32(kVK_ANSI_Semicolon), modifiers: cmd)
     public static let defaultStop = Hotkey(keyCode: UInt32(kVK_ANSI_Quote), modifiers: cmd)
     public static let defaultCancel = Hotkey(keyCode: UInt32(kVK_ANSI_Period), modifiers: cmd)
+    /// Pause and resume, on the key next to cancel. Registered only while a recording is active,
+    /// so Cmd+/ keeps its usual meaning (toggle comment in editors) the rest of the time.
+    public static let defaultPause = Hotkey(keyCode: UInt32(kVK_ANSI_Slash), modifiers: cmd)
     /// Hold to record, release to insert. ⌃⌥Space avoids Spotlight (⌘Space), input switching
     /// (⌃Space) and Raycast/Alfred (⌥Space).
     public static let defaultPushToTalk = Hotkey(keyCode: UInt32(kVK_Space), modifiers: control | option)

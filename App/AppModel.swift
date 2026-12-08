@@ -12,13 +12,22 @@ import UserNotifications
 final class AppModel {
     static let shared = AppModel()
 
-    enum State: Equatable { case idle, recording, processing }
+    enum State: Equatable { case idle, recording, paused, processing }
+
+    /// The text of the most recent dictation, kept in memory only so it can be copied again from
+    /// the menu: after a cancel by mistake, or when it was inserted into the wrong window.
+    struct LastDictation: Equatable {
+        var text: String
+        var cancelled: Bool
+    }
 
     let settings = SettingsStore.shared
     let models: ModelManager
     let hotkeys = HotkeyManager()
 
-    private(set) var state: State = .idle
+    private(set) var state: State = .idle {
+        didSet { if oldValue != state { updatePauseHotkey() } }
+    }
     private(set) var lastInsertion: InsertionStrategy?
     private(set) var lastError: String?
     private(set) var lastLatencySeconds: Double?
@@ -26,10 +35,17 @@ final class AppModel {
     private(set) var silentInputDetected = false
     private(set) var inputDevices: [AudioInputDevice] = []
     var hotkeyError: String?
+    private(set) var lastDictation: LastDictation?
+    /// Cancelled recordings whose speech is still being transcribed for `lastDictation`.
+    private(set) var recoveringCount = 0
 
     /// Bumped on every start and cancel. A finished session only acts if its generation matches.
     private var generation: UInt64 = 0
     private var session: DictationSession?
+    /// Microphone transitions (start, pause, resume, the end of a cancelled recording) run one
+    /// after another: sessions share one VAD chunker and one capture device.
+    private var captureQueue: Task<Void, Never>?
+    private var pauseHotkeyID: UInt32?
     private var permissionTimer: Timer?
     private var onboarding: OnboardingWindowController?
 
@@ -81,6 +97,8 @@ final class AppModel {
             return image
         case .recording:
             return Self.tintedSymbol("mic.fill", color: .systemRed, config: config, description: statusText)
+        case .paused:
+            return Self.tintedSymbol("pause.fill", color: .systemYellow, config: config, description: statusText)
         case .processing:
             return Self.tintedSymbol("waveform", color: .systemOrange, config: config, description: statusText)
         }
@@ -100,6 +118,7 @@ final class AppModel {
         switch state {
         case .idle: return permissionsMissing ? "mic.badge.xmark" : (models.status.isReady ? "mic" : "mic.slash")
         case .recording: return "mic.fill"
+        case .paused: return "pause.fill"
         case .processing: return "waveform"
         }
     }
@@ -111,6 +130,7 @@ final class AppModel {
             if needsRelaunchForPermissions { return "Restart needed to apply permissions" }
             return models.status.isReady ? "Ready" : models.status.label
         case .recording: return "Recording…"
+        case .paused: return "Paused (microphone off)"
         case .processing: return "Transcribing…"
         }
     }
@@ -119,7 +139,12 @@ final class AppModel {
 
     // MARK: - Recording control
 
+    /// Start a recording, or continue a paused one.
     func start() {
+        if state == .paused {
+            resume()
+            return
+        }
         guard state == .idle else { return }
         guard let transcriber = models.transcriber, let chunker = models.chunker else {
             notify(title: "Model not ready", body: models.status.label)
@@ -151,18 +176,21 @@ final class AppModel {
         state = .recording
         if settings.startSound { Sounds.play(.start) }
 
-        Task {
+        let begun = enqueueCapture { [weak self] in
             do {
                 try await session.start()
             } catch {
-                guard gen == self.generation else { return }
+                guard let self, gen == self.generation else { return }
                 self.state = .idle
                 self.session = nil
                 self.lastError = String(describing: error)
                 Sounds.play(.error)
                 self.notify(title: "Could not start recording", body: String(describing: error))
-                return
             }
+        }
+        Task {
+            await begun.value
+            guard gen == self.generation, self.session === session else { return }
             for await event in session.events {
                 guard gen == self.generation else { break }
                 switch event {
@@ -186,15 +214,58 @@ final class AppModel {
         }
     }
 
-    func stop() {
+    /// Turn the microphone off and keep what was said. Start or Pause continues the same text,
+    /// Stop inserts it, Cancel drops it.
+    func pause() {
         guard state == .recording, let session else { return }
+        state = .paused
+        if settings.startSound { Sounds.play(.pause) }
+        enqueueCapture { await session.pause() }
+    }
+
+    func resume() {
+        guard state == .paused, let session else { return }
+        let gen = generation
+        lastError = nil
+        state = .recording
+        if settings.startSound { Sounds.play(.start) }
+        enqueueCapture { [weak self] in
+            do {
+                try await session.resume()
+            } catch {
+                guard let self, gen == self.generation, self.state == .recording else { return }
+                // Still paused: the text so far is not lost and Stop inserts it.
+                self.state = .paused
+                self.lastError = String(describing: error)
+                Sounds.play(.error)
+                self.notify(title: "Could not resume recording", body: String(describing: error))
+            }
+        }
+    }
+
+    func togglePause() {
+        switch state {
+        case .recording: pause()
+        case .paused: resume()
+        case .idle, .processing: break
+        }
+    }
+
+    func stop() {
+        guard state == .recording || state == .paused, let session else { return }
         let gen = generation
         state = .processing
         let clock = ContinuousClock()
         let started = clock.now
+        let released = enqueueCapture { await session.stopCapture() }
         Task {
-            let text = await session.stop()
-            guard gen == self.generation else { return }
+            await released.value
+            let text = await session.finish()
+            guard gen == self.generation else {
+                // Cancelled while transcribing: nothing is inserted, the text stays recoverable.
+                self.keep(text, cancelled: true)
+                return
+            }
             self.session = nil
             await self.deliver(text)
             self.lastLatencySeconds =
@@ -204,22 +275,60 @@ final class AppModel {
         }
     }
 
+    /// Stop without inserting anything. The speech is still transcribed in the background and
+    /// offered in the menu ("Copy cancelled dictation"), in case the cancel was a mistake.
     func cancel() {
         guard state != .idle, let session else { return }
+        let wasProcessing = state == .processing
         generation += 1
         self.session = nil
         state = .idle
         Sounds.play(.cancel)
-        Task { await session.cancel() }
+        guard !wasProcessing else { return }  // the stop task hands its text to `keep`
+        recoveringCount += 1
+        let released = enqueueCapture { await session.stopCapture() }
+        Task {
+            await released.value
+            let text = await session.finish()
+            self.recoveringCount -= 1
+            self.keep(text, cancelled: true)
+        }
     }
 
     func toggle() {
         switch state {
-        case .idle: start()
+        case .idle, .paused: start()
         case .recording: stop()
         case .processing: break
         }
     }
+
+    /// Run a microphone transition after the ones already queued.
+    @discardableResult
+    private func enqueueCapture(_ operation: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let previous = captureQueue
+        let task = Task {
+            await previous?.value
+            await operation()
+        }
+        captureQueue = task
+        return task
+    }
+
+    // MARK: - Last dictation
+
+    private func keep(_ text: String, cancelled: Bool) {
+        guard !text.isEmpty else { return }
+        lastDictation = LastDictation(text: text, cancelled: cancelled)
+    }
+
+    func copyLastDictation() {
+        guard let lastDictation else { return }
+        copyToClipboard(lastDictation.text)
+        if settings.completionSound { Sounds.play(.done) }
+    }
+
+    func forgetLastDictation() { lastDictation = nil }
 
     // MARK: - Delivery
 
@@ -229,6 +338,7 @@ final class AppModel {
             notify(title: "Nothing recognized", body: "No speech was detected.")
             return
         }
+        keep(text, cancelled: false)
         switch settings.insertionMode {
         case .copyOnly:
             copyToClipboard(text)
@@ -318,6 +428,7 @@ final class AppModel {
 
     func registerHotkeys() {
         hotkeys.unregisterAll()
+        pauseHotkeyID = nil
         var bindings: [(String, Hotkey, HotkeyManager.Handler)] = [
             ("Start", settings.hotkeyStart, { [weak self] phase in if phase == .pressed { self?.start() } }),
             ("Stop", settings.hotkeyStop, { [weak self] phase in if phase == .pressed { self?.stop() } }),
@@ -338,14 +449,41 @@ final class AppModel {
             }
         }
         hotkeyError = failures.isEmpty ? nil : failures.joined(separator: "\n")
+        updatePauseHotkey()
+    }
+
+    /// The pause shortcut is held only while a recording is active, so its combination (⌘/ by
+    /// default) stays free for other apps the rest of the time.
+    private func updatePauseHotkey() {
+        let wanted = state == .recording || state == .paused
+        if wanted, pauseHotkeyID == nil {
+            do {
+                pauseHotkeyID = try hotkeys.register(settings.hotkeyPause) { [weak self] phase in
+                    if phase == .pressed { self?.togglePause() }
+                }
+            } catch {
+                Log.hotkey.error("Pause: \(String(describing: error), privacy: .public)")
+                notify(
+                    title: "Pause shortcut not available",
+                    body:
+                        "\(settings.hotkeyPause.display) is taken by another app. Use the menu, or change it in Settings → Hotkeys."
+                )
+            }
+        } else if !wanted, let id = pauseHotkeyID {
+            hotkeys.unregister(id)
+            pauseHotkeyID = nil
+        }
     }
 
     /// Release all global shortcuts while the Settings recorder listens for a new combination.
-    func suspendHotkeys() { hotkeys.unregisterAll() }
+    func suspendHotkeys() {
+        hotkeys.unregisterAll()
+        pauseHotkeyID = nil
+    }
 
     /// Whether another action already uses this combination.
     func isHotkeyInUse(_ hotkey: Hotkey) -> Bool {
-        var used = [settings.hotkeyStart, settings.hotkeyStop, settings.hotkeyCancel]
+        var used = [settings.hotkeyStart, settings.hotkeyStop, settings.hotkeyCancel, settings.hotkeyPause]
         if settings.pushToTalkEnabled { used.append(settings.hotkeyPushToTalk) }
         return used.contains(hotkey)
     }

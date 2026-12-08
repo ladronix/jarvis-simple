@@ -4,7 +4,8 @@ import Foundation
 ///
 /// `start()` begins capture; chunks are transcribed while the user is still speaking. `stop()`
 /// flushes the open chunk immediately (no waiting for the silence timeout), waits for the queue
-/// to drain and returns the assembled text. `cancel()` discards everything.
+/// to drain and returns the assembled text. `pause()` turns the microphone off and `resume()`
+/// continues the same text. `cancel()` discards everything.
 public actor DictationSession {
     public enum Event: Sendable {
         case partial(String)  // text so far
@@ -20,7 +21,7 @@ public actor DictationSession {
     private let chunker: VADChunker
     private let hint: LanguageHint
     private let prompt: String?
-    private let capture: AudioCapture
+    private let capture: any AudioSource
     private let device: AudioInputDevice?
 
     private var assembler = TranscriptAssembler()
@@ -30,6 +31,9 @@ public actor DictationSession {
     private var cancelled = false
     private var started = false
     private var stopped = false
+    private var paused = false
+    /// Chunk numbering of the session; the chunker restarts its own numbering after every flush.
+    private var nextChunkIndex = 0
     private var pendingCount = 0
     private let signpost = Log.signposter
 
@@ -48,7 +52,7 @@ public actor DictationSession {
         hint: LanguageHint,
         prompt: String? = nil,
         device: AudioInputDevice? = nil,
-        capture: AudioCapture = AudioCapture()
+        capture: any AudioSource = AudioCapture()
     ) {
         self.transcriber = transcriber
         self.chunker = chunker
@@ -65,10 +69,76 @@ public actor DictationSession {
         precondition(!started, "session already started")
         started = true
         await chunker.reset()
-        // stop() or cancel() may have run during the await (a very short push-to-talk tap).
-        guard !cancelled, !stopped else { return }
-        let stream = try capture.start(device: device)
+        // stop(), cancel() or pause() may have run during the await (a very short push-to-talk tap).
+        guard !cancelled, !stopped, !paused else { return }
+        try beginCapture()
         Log.pipeline.info("session started")
+    }
+
+    /// Stop the microphone but keep the session: speech recorded so far is transcribed in the
+    /// background and stays part of the result. `resume()` continues, `stop()` finishes.
+    public func pause() async {
+        guard started, !paused, !stopped, !cancelled else { return }
+        paused = true
+        await endCapture()
+        Log.pipeline.info("session paused")
+    }
+
+    /// Start the microphone again after `pause()`. Throws when the device cannot be opened; the
+    /// session then stays paused and can still be stopped.
+    public func resume() throws {
+        guard paused, !stopped, !cancelled else { return }
+        try beginCapture()
+        paused = false
+        Log.pipeline.info("session resumed")
+    }
+
+    public var isPaused: Bool { paused }
+
+    /// Stop recording and return the final text. Empty string if nothing was recognized.
+    public func stop() async -> String {
+        let state = signpost.beginInterval("stopToText")
+        await stopCapture()
+        let text = await finish()
+        signpost.endInterval("stopToText", state)
+        return text
+    }
+
+    /// First half of `stop()`: release the microphone and the VAD chunker, queue the last chunk.
+    /// Once this returns another session may start, while `finish()` still transcribes.
+    public func stopCapture() async {
+        stopped = true
+        await endCapture()
+    }
+
+    /// Second half of `stop()`: wait for the queued chunks and return the text.
+    public func finish() async -> String {
+        if cancelled { return "" }
+        await drainWorker()
+        eventContinuation.finish()
+        let text = assembler.text
+        Log.pipeline.info(
+            "session finished: \(self.assembler.acceptedChunkCount, privacy: .public) accepted of \(self.stats.chunks, privacy: .public) chunks, \(text.count, privacy: .public) chars; audio \(self.stats.seconds, format: .fixed(precision: 1), privacy: .public) s, peak \(self.stats.peak, format: .fixed(precision: 3), privacy: .public)"
+        )
+        return text
+    }
+
+    /// Throw everything away, including speech that was already transcribed.
+    public func cancel() async {
+        cancelled = true
+        capture.stop()
+        captureTask?.cancel()
+        worker?.cancel()
+        queue.removeAll()
+        await chunker.reset()
+        eventContinuation.finish()
+        Log.pipeline.info("session cancelled")
+    }
+
+    // MARK: - Capture
+
+    private func beginCapture() throws {
+        let stream = try capture.start(device: device)
         captureTask = Task { [weak self] in
             for await event in stream {
                 guard let self else { return }
@@ -95,35 +165,13 @@ public actor DictationSession {
         }
     }
 
-    /// Stop recording and return the final text. Empty string if nothing was recognized.
-    public func stop() async -> String {
-        let state = signpost.beginInterval("stopToText")
-        stopped = true
+    /// Stop the microphone, wait for audio already delivered, and queue the open chunk.
+    private func endCapture() async {
         capture.stop()
-        await captureTask?.value
+        let task = captureTask
         captureTask = nil
-        if cancelled { return "" }
-
-        if let last = await chunker.flush() { enqueue(last) }
-        await drainWorker()
-        signpost.endInterval("stopToText", state)
-        eventContinuation.finish()
-        let text = assembler.text
-        Log.pipeline.info(
-            "session finished: \(self.assembler.acceptedChunkCount, privacy: .public) accepted of \(self.stats.chunks, privacy: .public) chunks, \(text.count, privacy: .public) chars; audio \(self.stats.seconds, format: .fixed(precision: 1), privacy: .public) s, peak \(self.stats.peak, format: .fixed(precision: 3), privacy: .public)"
-        )
-        return text
-    }
-
-    public func cancel() async {
-        cancelled = true
-        capture.stop()
-        captureTask?.cancel()
-        worker?.cancel()
-        queue.removeAll()
-        await chunker.reset()
-        eventContinuation.finish()
-        Log.pipeline.info("session cancelled")
+        await task?.value
+        if !cancelled, let last = await chunker.flush() { enqueue(last) }
     }
 
     public var isCancelled: Bool { cancelled }
@@ -139,6 +187,9 @@ public actor DictationSession {
 
     private func enqueue(_ chunk: SpeechChunk) {
         guard !cancelled else { return }
+        var chunk = chunk
+        chunk.index = nextChunkIndex
+        nextChunkIndex += 1
         stats.chunks += 1
         queue.append(chunk)
         pendingCount += 1

@@ -236,11 +236,12 @@ struct HotkeySettings: View {
                 HotkeyRecorder(title: "Start recording", hotkey: $settings.hotkeyStart)
                 HotkeyRecorder(title: "Stop and insert", hotkey: $settings.hotkeyStop)
                 HotkeyRecorder(title: "Cancel", hotkey: $settings.hotkeyCancel)
+                HotkeyRecorder(title: "Pause / resume", hotkey: $settings.hotkeyPause)
             } header: {
                 Text("Toggle mode")
             } footer: {
                 Text(
-                    "Shortcuts are bound to physical keys, so they keep working when you switch keyboard layouts. Click a field and press the new combination."
+                    "Shortcuts are bound to physical keys, so they keep working when you switch keyboard layouts. Click a field and press the new combination. Pause turns the microphone off and keeps what you said; its shortcut is active only during a recording. A cancelled dictation can be copied from the menu."
                 )
             }
             Section {
@@ -262,6 +263,7 @@ struct HotkeySettings: View {
                     settings.hotkeyStart = .defaultStart
                     settings.hotkeyStop = .defaultStop
                     settings.hotkeyCancel = .defaultCancel
+                    settings.hotkeyPause = .defaultPause
                 }
             }
         }
@@ -269,6 +271,7 @@ struct HotkeySettings: View {
         .onChange(of: settings.hotkeyStart) { model.registerHotkeys() }
         .onChange(of: settings.hotkeyStop) { model.registerHotkeys() }
         .onChange(of: settings.hotkeyCancel) { model.registerHotkeys() }
+        .onChange(of: settings.hotkeyPause) { model.registerHotkeys() }
         .onChange(of: settings.hotkeyPushToTalk) { model.registerHotkeys() }
         .onChange(of: settings.pushToTalkEnabled) { model.registerHotkeys() }
     }

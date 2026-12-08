@@ -90,7 +90,12 @@ struct OnboardingView: View {
                     Label(
                         "Press \(model.settings.hotkeyStop.display). The text is inserted at the cursor.",
                         systemImage: "text.insert")
-                    Label("\(model.settings.hotkeyCancel.display) cancels at any time.", systemImage: "xmark.circle")
+                    Label(
+                        "\(model.settings.hotkeyPause.display) pauses and resumes while you record.",
+                        systemImage: "pause.circle")
+                    Label(
+                        "\(model.settings.hotkeyCancel.display) cancels. The text can still be copied from the menu.",
+                        systemImage: "xmark.circle")
                     if model.settings.pushToTalkEnabled {
                         Label(
                             "Or hold \(model.settings.hotkeyPushToTalk.display) while you speak and release to insert.",

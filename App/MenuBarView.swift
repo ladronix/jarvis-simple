@@ -9,6 +9,10 @@ struct MenuBarView: View {
         statusSection
         Divider()
         controlSection
+        if model.lastDictation != nil || model.recoveringCount > 0 {
+            Divider()
+            lastDictationSection
+        }
         Divider()
         languageMenu
         modelMenu
@@ -63,11 +67,22 @@ struct MenuBarView: View {
         .disabled(model.state != .idle || !model.models.status.isReady)
 
         Button {
+            model.togglePause()
+        } label: {
+            if model.state == .paused {
+                Label("Resume recording  \(model.settings.hotkeyPause.display)", systemImage: "play.circle")
+            } else {
+                Label("Pause  \(model.settings.hotkeyPause.display)", systemImage: "pause.circle")
+            }
+        }
+        .disabled(model.state != .recording && model.state != .paused)
+
+        Button {
             model.stop()
         } label: {
             Label("Stop and insert  \(model.settings.hotkeyStop.display)", systemImage: "stop.circle")
         }
-        .disabled(model.state != .recording)
+        .disabled(model.state != .recording && model.state != .paused)
 
         Button {
             model.cancel()
@@ -79,6 +94,28 @@ struct MenuBarView: View {
         if model.settings.pushToTalkEnabled {
             Text("Hold \(model.settings.hotkeyPushToTalk.display) to talk")
         }
+    }
+
+    /// Copy the last text again: a dictation cancelled by mistake, or one that went to the wrong
+    /// window. Held in memory only, until the next dictation or until Jarvis quits.
+    @ViewBuilder private var lastDictationSection: some View {
+        if model.recoveringCount > 0 {
+            Text("Transcribing the cancelled dictation…")
+        }
+        if let last = model.lastDictation {
+            Button {
+                model.copyLastDictation()
+            } label: {
+                Label(
+                    "\(last.cancelled ? "Copy cancelled dictation" : "Copy last dictation"): “\(Self.preview(last.text))”",
+                    systemImage: last.cancelled ? "arrow.uturn.backward.circle" : "doc.on.doc")
+            }
+            Button("Forget last dictation") { model.forgetLastDictation() }
+        }
+    }
+
+    static func preview(_ text: String) -> String {
+        text.count > 40 ? text.prefix(40).trimmingCharacters(in: .whitespaces) + "…" : text
     }
 
     private var languageMenu: some View {

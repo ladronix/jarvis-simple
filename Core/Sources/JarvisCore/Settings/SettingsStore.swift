@@ -67,6 +67,7 @@ public final class SettingsStore {
     public var hotkeyStart: Hotkey { didSet { save(hotkeyStart, key: "hotkeyStart") } }
     public var hotkeyStop: Hotkey { didSet { save(hotkeyStop, key: "hotkeyStop") } }
     public var hotkeyCancel: Hotkey { didSet { save(hotkeyCancel, key: "hotkeyCancel") } }
+    public var hotkeyPause: Hotkey { didSet { save(hotkeyPause, key: "hotkeyPause") } }
     public var hotkeyPushToTalk: Hotkey { didSet { save(hotkeyPushToTalk, key: "hotkeyPushToTalk") } }
     public var pushToTalkEnabled: Bool { didSet { defaults.set(pushToTalkEnabled, forKey: "pushToTalkEnabled") } }
     public var onboardingDone: Bool { didSet { defaults.set(onboardingDone, forKey: "onboardingDone") } }
@@ -89,6 +90,7 @@ public final class SettingsStore {
         hotkeyStart = Self.load(defaults, key: "hotkeyStart") ?? .defaultStart
         hotkeyStop = Self.load(defaults, key: "hotkeyStop") ?? .defaultStop
         hotkeyCancel = Self.load(defaults, key: "hotkeyCancel") ?? .defaultCancel
+        hotkeyPause = Self.load(defaults, key: "hotkeyPause") ?? .defaultPause
         hotkeyPushToTalk = Self.load(defaults, key: "hotkeyPushToTalk") ?? .defaultPushToTalk
         pushToTalkEnabled = defaults.object(forKey: "pushToTalkEnabled") as? Bool ?? true
         onboardingDone = defaults.bool(forKey: "onboardingDone")
@@ -127,6 +129,7 @@ public final class SettingsStore {
         hotkeyStart = .defaultStart
         hotkeyStop = .defaultStop
         hotkeyCancel = .defaultCancel
+        hotkeyPause = .defaultPause
         hotkeyPushToTalk = .defaultPushToTalk
         pushToTalkEnabled = true
     }
